@@ -1,0 +1,1075 @@
+-- Termin Scripts rewritten with PawUiLib (key removed)
+
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/Ali-lov3/PawUiLib/refs/heads/main/source.lua"))()
+
+local Window = Library:Window({
+    Title = "Termin Scripts",
+    Logo = "paw-print",
+    ConfigFolder = "TerminScripts",
+})
+
+-- Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local StarterGui = game:GetService("StarterGui")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local Backpack = LocalPlayer:WaitForChild("Backpack")
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    Character = char
+    Backpack = LocalPlayer:WaitForChild("Backpack")
+end)
+
+-- ====================== TABS ======================
+local CombatTab = Window:Tab({ Name = "Combat", Icon = "swords" })
+local AutoTab = Window:Tab({ Name = "Auto", Icon = "bot" })
+local SettingsTab = Window:Tab({ Name = "Settings", Icon = "settings" })
+local MovementTab = Window:Tab({ Name = "Movement", Icon = "move" })
+
+-- ====================== COMBAT - AUTO KILL ======================
+local AutoKillSub = CombatTab:SubTab({ Name = "Auto Kill", Icon = "target" })
+local AutoKillLeft = AutoKillSub:Section({ Name = "Auto Kill", Icon = "target", Side = "Left" })
+local AutoKillRight = AutoKillSub:Section({ Name = "Staff Notifier", Icon = "shield", Side = "Right" })
+
+local WeaponType = "Katana"
+local PositionMode = "Under Player"
+local AutoKillActive = false
+local SelectedPlayers = {}
+local CurrentIndex = 1
+local OrbitAngle, SpinAngle, Timer = 0, 0, 0
+
+local function GetHrp(char)
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function GetWeapon()
+    if not Character then return end
+    local tool = Character:FindFirstChildOfClass("Tool")
+    if tool and tool.Name:lower():find(WeaponType:lower()) then return tool end
+    for _, v in ipairs(Backpack:GetChildren()) do
+        if v:IsA("Tool") and v.Name:lower():find(WeaponType:lower()) then
+            local hum = Character:FindFirstChildOfClass("Humanoid")
+            if hum then hum:EquipTool(v) else v.Parent = Character end
+            return v
+        end
+    end
+end
+
+local function SetCanCollide(state)
+    if not Character then return end
+    for _, v in ipairs(Character:GetDescendants()) do
+        if v:IsA("BasePart") then v.CanCollide = state end
+    end
+end
+
+local function GetOrbitPosition(hrp, dt)
+    OrbitAngle = OrbitAngle + ((WeaponType == "Katana") and 7 or 16) * dt
+    local minR = (WeaponType == "Katana") and 1 or 6
+    local maxR = (WeaponType == "Katana") and 5 or 15
+    local r = math.random(minR * 100, maxR * 100) / 100
+    return hrp.Position + Vector3.new(math.cos(OrbitAngle) * r, -3.2, math.sin(OrbitAngle) * r)
+end
+
+local function GetRandomXyzPosition(hrp)
+    local minR = (WeaponType == "Katana") and 1 or 6
+    local maxR = (WeaponType == "Katana") and 5 or 15
+    local dir = Vector3.new(math.random(-100,100)/100, 0, math.random(-100,100)/100)
+    if dir.Magnitude == 0 then dir = Vector3.new(1,0,0) end
+    dir = dir.Unit
+    local dist = math.random(minR * 100, maxR * 100) / 100
+    return hrp.Position + dir * dist + Vector3.new(0, -3.2, 0)
+end
+
+local function TeleportToTarget(targetChar, dt)
+    local hrp = GetHrp(targetChar)
+    local myHrp = GetHrp(Character)
+    if not hrp or not myHrp then return end
+
+    local targetPos
+    if PositionMode == "Under Player" then
+        targetPos = hrp.Position + Vector3.new(0, -3.7, 0)
+    elseif PositionMode == "Under + Behind" then
+        targetPos = hrp.Position - hrp.CFrame.LookVector * 3 + Vector3.new(0, -3.2, 0)
+    elseif PositionMode == "Inside Player" then
+        targetPos = hrp.Position
+    elseif PositionMode == "Above Player" then
+        targetPos = hrp.Position + Vector3.new(0, 5, 0)
+    elseif PositionMode == "Random Near" then
+        targetPos = hrp.Position + Vector3.new(math.random(-4,4), math.random(-2,2), math.random(-4,4))
+    elseif PositionMode == "Spin Around" then
+        SpinAngle = SpinAngle + 6 * dt
+        targetPos = hrp.Position + Vector3.new(math.cos(SpinAngle)*3, -3, math.sin(SpinAngle)*3)
+    elseif PositionMode == "Orbit" then
+        targetPos = GetOrbitPosition(hrp, dt)
+    elseif PositionMode == "Random XYZ" then
+        targetPos = GetRandomXyzPosition(hrp)
+    end
+
+    if targetPos then
+        myHrp.CFrame = CFrame.new(targetPos, hrp.Position)
+    end
+end
+
+local function GetNextTarget()
+    if #SelectedPlayers == 0 then return end
+    for i = 1, #SelectedPlayers do
+        local name = SelectedPlayers[CurrentIndex]
+        CurrentIndex = (CurrentIndex % #SelectedPlayers) + 1
+        local plr = Players:FindFirstChild(name)
+        if plr and plr.Character then
+            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then return plr end
+        end
+    end
+end
+
+AutoKillLeft:Dropdown({
+    Name = "Weapon",
+    List = {"Katana", "DB"},
+    Default = "Katana",
+    Callback = function(v) WeaponType = v end
+})
+
+AutoKillLeft:Dropdown({
+    Name = "Teleport Position",
+    List = {
+        "Under Player", "Under + Behind", "Inside Player", "Above Player",
+        "Random Near", "Spin Around", "Orbit", "Random XYZ"
+    },
+    Default = "Under Player",
+    Callback = function(v) PositionMode = v end
+})
+
+AutoKillLeft:MultiDropdown({
+    Name = "Target Players",
+    List = (function()
+        local t = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p \~= LocalPlayer then table.insert(t, p.Name) end
+        end
+        return t
+    end)(),
+    Callback = function(v)
+        SelectedPlayers = v or {}
+        CurrentIndex = 1
+    end
+})
+
+AutoKillLeft:Toggle({
+    Name = "Enable Auto Kill",
+    Default = false,
+    Callback = function(v)
+        AutoKillActive = v
+        SetCanCollide(not v)
+    end
+})
+
+RunService.Heartbeat:Connect(function(dt)
+    if not AutoKillActive or #SelectedPlayers == 0 then return end
+    local weapon = GetWeapon()
+    if not weapon then return end
+
+    local targetPlayer = GetNextTarget()
+    if not targetPlayer or not targetPlayer.Character then return end
+
+    local targetChar = targetPlayer.Character
+    local hrp = GetHrp(targetChar)
+    local upper = targetChar:FindFirstChild("UpperTorso")
+    if not hrp or not upper then return end
+
+    TeleportToTarget(targetChar, dt)
+
+    Timer = Timer + dt
+    if Timer < 0.07 then return end
+    Timer = 0
+
+    if WeaponType == "Katana" then
+        pcall(function() weapon:Activate() end)
+    else
+        local predicted = upper.Position + hrp.Velocity * 0.12
+        if ReplicatedStorage:FindFirstChild("MAINEVENT") then
+            ReplicatedStorage.MAINEVENT:FireServer("MOUSE", predicted)
+        end
+        pcall(function() weapon:Activate() end)
+        if weapon:FindFirstChild("rl") and weapon:FindFirstChild("AMMO") and weapon.AMMO.Value <= 0 then
+            weapon.rl:FireServer()
+        end
+    end
+
+    if targetChar:GetAttribute("Knocked") then
+        local myHrp = GetHrp(Character)
+        if myHrp then myHrp.CFrame = upper.CFrame end
+        if ReplicatedStorage:FindFirstChild("MAINEVENT") then
+            ReplicatedStorage.MAINEVENT:FireServer("STOMP")
+        end
+    end
+end)
+
+-- Staff Notifier
+local GROUP_IDS = {1072210610, 15357285}
+local staffEnabled = false
+local lastNotify = {}
+local ignoredPlayers = {}
+
+local function SendNotification(title, text, duration)
+    pcall(function()
+        StarterGui:SetCore("SendNotification", {
+            Title = title,
+            Text = text,
+            Duration = duration or 6
+        })
+    end)
+end
+
+local function IsPlayerInGroups(player)
+    for _, id in ipairs(GROUP_IDS) do
+        local success, result = pcall(function() return player:IsInGroup(id) end)
+        if success and result then return true end
+    end
+    return false
+end
+
+Players.PlayerAdded:Connect(function(player)
+    if not staffEnabled or ignoredPlayers[player.Name] then return end
+    if IsPlayerInGroups(player) then
+        SendNotification("Staff Joined", player.Name .. " is in the game!", 6)
+        lastNotify[player.Name] = tick()
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+    if not staffEnabled or ignoredPlayers[player.Name] then return end
+    if IsPlayerInGroups(player) then
+        SendNotification("Staff Left", player.Name .. " has left the game.", 6)
+        lastNotify[player.Name] = nil
+    end
+end)
+
+local lastCheck = 0
+RunService.Heartbeat:Connect(function(dt)
+    if not staffEnabled then return end
+    lastCheck = lastCheck + dt
+    if lastCheck >= 1 then
+        lastCheck = 0
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player \~= LocalPlayer and IsPlayerInGroups(player) and not ignoredPlayers[player.Name] then
+                local now = tick()
+                if not lastNotify[player.Name] or now - lastNotify[player.Name] >= 15 then
+                    lastNotify[player.Name] = now
+                    SendNotification("Staff In-Game", player.Name .. " is in the game!", 6)
+                end
+            end
+        end
+    end
+end)
+
+AutoKillRight:Toggle({
+    Name = "Group Notifier",
+    Default = false,
+    Callback = function(v) staffEnabled = v end
+})
+
+-- ====================== SILENT AIM ======================
+local SilentSub = SettingsTab:SubTab({ Name = "Silent Aim", Icon = "crosshair" })
+local SilentLeft = SilentSub:Section({ Name = "Silent Aim", Icon = "crosshair", Side = "Left" })
+local SilentRight = SilentSub:Section({ Name = "Visuals", Icon = "eye", Side = "Right" })
+
+getgenv().TerminTable = getgenv().TerminTable or {}
+getgenv().TerminTable.SilentOP = getgenv().TerminTable.SilentOP or {
+    Enabled = false,
+    Bone = "HumanoidRootPart",
+    PredictionX = 0.1271,
+    PredictionY = 0.1271,
+    WallCheck = true,
+    LockedTarget = nil,
+    VLockEnabled = false,
+    FOV = { Visible = false, Radius = 125, Color = Color3.fromRGB(255, 0, 0), Filled = false, NumSides = 12, Transparency = 1, Thickness = 2 },
+    Highlight = { Enabled = false, Color = Color3.fromRGB(255, 0, 0), FillTransparency = 0.65, OutlineTransparency = 0, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop },
+    Line = { Visible = false, Color = Color3.fromRGB(255, 0, 0), Transparency = 1, Thickness = 2 },
+    JitterEnabled = false,
+    JitterAmount = 1,
+    SmoothEnabled = false,
+    Smoothness = 0.15
+}
+
+local Script = {
+    Table = getgenv().TerminTable,
+    Target = nil,
+    MainEvent = nil,
+    Argument = nil,
+    Functions = {},
+    Drawings = {},
+    Connections = {}
+}
+getgenv().CurrentScript = Script
+
+local Arguments = {
+    ["UpdateMousePosI2"] = {2788229376,7213786345,16033173781},
+    ["MousePos"] = {5602055394,7951883376},
+    ["Mouse"] = {17836920497},
+    ["MOUSE"] = {
+        125825216602676,129235277735314,120885096091532,138734476318731,
+        86831462572856,112425763077869,104171307729169,111406334863164,
+        81959524124795,134712070540905,136445500005916,122498301850823,
+        93283444799920,86385032689590,134531910435633,72728521565047,
+        126474881704578,79995214774544,120885096091532,83185437445240,
+        127490856529061,15186202290,18111448661,130316950604691,
+        18111451594,16560956150,18198680772,17564718305,17564716597,
+        122498301850823
+    },
+    ["UpdateMousePos"] = {
+        17897702920,11143225577,17502123056,14174018683,
+        18177028900,18459606288,17721393836,17809101348,
+        116894832700216,16859411452,18129399112,17079102898,
+        17061444544,17344804827,15644861772,18710690149
+    },
+    ["MoonUpdateMousePos"] = {15166543806}
+}
+
+task.spawn(function()
+    if game.PlaceId == 88613546170557 then
+        Script.Argument = "D3RHooDMSOUEPoS233^+"
+        local r = ReplicatedStorage:FindFirstChild("MainRemotes")
+        if r then Script.MainEvent = r:FindFirstChild("MainRemoteEvent") end
+        return
+    end
+    if game.PlaceId == 71413224132533 then
+        Script.Argument = "Z3eHooDMSOUEPoS233^+"
+        local r = ReplicatedStorage:FindFirstChild("Remotes")
+        if r then Script.MainEvent = r:FindFirstChild("MainRemoteEvent") end
+        return
+    end
+
+    Script.Argument = "UpdateMousePos"
+    for Index, Value in pairs(Arguments) do
+        if table.find(Value, game.PlaceId) then
+            Script.Argument = Index
+            break
+        end
+    end
+
+    for _, Value in pairs(ReplicatedStorage:GetChildren()) do
+        if Value.Name == "MAINEVENT" then
+            Script.MainEvent = Value
+            Script.Argument = "MOUSE"
+            break
+        end
+        if Value.Name == "MainEvent" or Value.Name == "Bullets" or Value.Name == ".gg/untitledhood" or Value.Name == "Remote" then
+            Script.MainEvent = Value
+        end
+    end
+end)
+
+local FOVCircle = Drawing.new("Circle")
+local TargetLine = Drawing.new("Line")
+Script.Drawings.FOVCircle = FOVCircle
+Script.Drawings.TargetLine = TargetLine
+
+local Locked = false
+local LockedPlayer = nil
+
+local function ToggleLock()
+    if not Locked then
+        local Target = Script.Functions.GetClosestPlayer(Script.Table.SilentOP.FOV, true)
+        if Target then
+            Locked = true
+            LockedPlayer = Target
+            Script.Table.SilentOP.LockedTarget = Target
+        end
+    else
+        Locked = false
+        LockedPlayer = nil
+        Script.Table.SilentOP.LockedTarget = nil
+    end
+end
+
+Script.Functions.IsVisible = function(TargetCharacter)
+    local CharacterPart = TargetCharacter:FindFirstChild(Script.Table.SilentOP.Bone)
+    if CharacterPart then
+        local RayOrigin = Camera.CFrame.Position
+        local RayDirection = (CharacterPart.Position - RayOrigin).Unit * 500
+        local RaycastParams = RaycastParams.new()
+        RaycastParams.FilterDescendantsInstances = {LocalPlayer.Character}
+        RaycastParams.FilterType = Enum.RaycastFilterType.Blacklist
+        local RayResult = Workspace:Raycast(RayOrigin, RayDirection, RaycastParams)
+        return RayResult and RayResult.Instance and RayResult.Instance:IsDescendantOf(TargetCharacter) or false
+    end
+    return false
+end
+
+Script.Functions.GetClosestPlayer = function(FOV, OnlyVisible)
+    local Closest = math.huge
+    local Target = nil
+    for _, Player in pairs(Players:GetPlayers()) do
+        if Player \~= LocalPlayer and Player.Character and Player.Character:FindFirstChild(Script.Table.SilentOP.Bone) then
+            local Humanoid = Player.Character:FindFirstChild("Humanoid")
+            if Humanoid and Humanoid.Health > 0 then
+                local Part = Player.Character[Script.Table.SilentOP.Bone]
+                local PartPos, OnScreen = Camera:WorldToViewportPoint(Part.Position)
+                if OnScreen then
+                    local Origin = UserInputService.TouchEnabled and Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2) or UserInputService:GetMouseLocation()
+                    local Magnitude = (Vector2.new(PartPos.X, PartPos.Y) - Origin).Magnitude
+                    if FOV.Radius > Magnitude and Magnitude < Closest then
+                        if not OnlyVisible or (OnlyVisible and Script.Functions.IsVisible(Player.Character)) then
+                            Closest = Magnitude
+                            Target = Player
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return Target
+end
+
+Script.Functions.GetPrediction = function()
+    if Script.Target and Script.Target.Character then
+        local Part = Script.Target.Character:FindFirstChild(Script.Table.SilentOP.Bone)
+        if Part then
+            local predX = getgenv().TerminTable.SilentOP.PredictionX or 0
+            local predY = getgenv().TerminTable.SilentOP.PredictionY or 0
+            if predX == 0 and predY == 0 then return nil end
+            local vx, vy, vz = 0, 0, 0
+            if Part.Velocity then
+                vx, vy, vz = Part.Velocity.X, Part.Velocity.Y, Part.Velocity.Z
+            end
+            local PredictedPos = Part.Position + Vector3.new(vx * predX, vy * predY, vz * predX)
+            if getgenv().TerminTable.SilentOP.JitterEnabled then
+                local JitterAmount = getgenv().TerminTable.SilentOP.JitterAmount or 1
+                local Jitter = Vector3.new(
+                    (math.random() - 0.5) * 2 * JitterAmount,
+                    (math.random() - 0.5) * 2 * JitterAmount,
+                    (math.random() - 0.5) * 2 * JitterAmount
+                )
+                PredictedPos = PredictedPos + Jitter
+            end
+            return PredictedPos
+        end
+    end
+end
+
+Script.Functions.CreateHighlight = function(TargetCharacter)
+    if TargetCharacter and TargetCharacter:FindFirstChild("Humanoid") and TargetCharacter.Humanoid.Health > 0 then
+        if Script.Table.SilentOP.Highlight.Enabled then
+            if not Script.HighlightInstance then
+                local highlight = Instance.new("Highlight")
+                highlight.Parent = Players
+                highlight.Adornee = TargetCharacter
+                highlight.FillColor = Script.Table.SilentOP.Highlight.Color
+                highlight.FillTransparency = Script.Table.SilentOP.Highlight.FillTransparency
+                highlight.OutlineTransparency = Script.Table.SilentOP.Highlight.OutlineTransparency
+                highlight.DepthMode = Script.Table.SilentOP.Highlight.DepthMode
+                Script.HighlightInstance = highlight
+            else
+                Script.HighlightInstance.Adornee = TargetCharacter
+            end
+        end
+    else
+        Script.Functions.RemoveHighlight()
+    end
+end
+
+Script.Functions.RemoveHighlight = function()
+    if Script.HighlightInstance then
+        Script.HighlightInstance.Adornee = nil
+    end
+end
+
+SilentLeft:Toggle({
+    Name = "Enable Silent Aim",
+    Default = false,
+    Callback = function(v) getgenv().TerminTable.SilentOP.Enabled = v end
+})
+
+SilentLeft:Toggle({
+    Name = "Lock with V",
+    Default = false,
+    Callback = function(v) getgenv().TerminTable.SilentOP.VLockEnabled = v end
+})
+
+SilentLeft:Input({
+    Name = "Prediction X",
+    Placeholder = "0.1271",
+    Callback = function(v) getgenv().TerminTable.SilentOP.PredictionX = tonumber(v) or 0 end
+})
+
+SilentLeft:Input({
+    Name = "Prediction Y",
+    Placeholder = "0.1271",
+    Callback = function(v) getgenv().TerminTable.SilentOP.PredictionY = tonumber(v) or 0 end
+})
+
+SilentLeft:Dropdown({
+    Name = "Aim Part",
+    List = {"Head", "UpperTorso", "LowerTorso", "HumanoidRootPart", "Closest Part"},
+    Default = "HumanoidRootPart",
+    Callback = function(v) getgenv().TerminTable.SilentOP.Bone = v end
+})
+
+SilentLeft:Toggle({
+    Name = "Jitter",
+    Default = false,
+    Callback = function(v) getgenv().TerminTable.SilentOP.JitterEnabled = v end
+})
+
+SilentLeft:Slider({
+    Name = "Jitter Amount",
+    Min = 0, Max = 5, Default = 1,
+    Callback = function(v) getgenv().TerminTable.SilentOP.JitterAmount = v end
+})
+
+SilentRight:Toggle({
+    Name = "Show FOV",
+    Default = false,
+    Callback = function(v) getgenv().TerminTable.SilentOP.FOV.Visible = v end
+})
+
+SilentRight:Slider({
+    Name = "FOV Radius",
+    Min = 0, Max = 300, Default = 125,
+    Callback = function(v) getgenv().TerminTable.SilentOP.FOV.Radius = v end
+})
+
+SilentRight:Toggle({
+    Name = "Tracer",
+    Default = false,
+    Callback = function(v) getgenv().TerminTable.SilentOP.Line.Visible = v end
+})
+
+SilentRight:Toggle({
+    Name = "Highlight",
+    Default = false,
+    Callback = function(v) getgenv().TerminTable.SilentOP.Highlight.Enabled = v end
+})
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if not gp and input.KeyCode == Enum.KeyCode.V and getgenv().TerminTable.SilentOP.Enabled and getgenv().TerminTable.SilentOP.VLockEnabled then
+        ToggleLock()
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    FOVCircle.Visible = getgenv().TerminTable.SilentOP.FOV.Visible and getgenv().TerminTable.SilentOP.Enabled
+    FOVCircle.Radius = getgenv().TerminTable.SilentOP.FOV.Radius
+    FOVCircle.Color = getgenv().TerminTable.SilentOP.FOV.Color
+    FOVCircle.Thickness = getgenv().TerminTable.SilentOP.FOV.Thickness
+    FOVCircle.Filled = getgenv().TerminTable.SilentOP.FOV.Filled
+    FOVCircle.NumSides = getgenv().TerminTable.SilentOP.FOV.NumSides
+    FOVCircle.Transparency = getgenv().TerminTable.SilentOP.FOV.Transparency
+
+    if UserInputService.TouchEnabled then
+        FOVCircle.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    else
+        FOVCircle.Position = UserInputService:GetMouseLocation()
+    end
+
+    TargetLine.Visible = getgenv().TerminTable.SilentOP.Line.Visible and getgenv().TerminTable.SilentOP.Enabled
+    TargetLine.Color = getgenv().TerminTable.SilentOP.Line.Color
+    TargetLine.Thickness = getgenv().TerminTable.SilentOP.Line.Thickness
+    TargetLine.Transparency = getgenv().TerminTable.SilentOP.Line.Transparency
+
+    if Locked and LockedPlayer and LockedPlayer.Character then
+        Script.Target = LockedPlayer
+    else
+        Script.Target = Script.Functions.GetClosestPlayer(getgenv().TerminTable.SilentOP.FOV, true)
+    end
+
+    if Script.Target and Script.Target.Character then
+        Script.Functions.CreateHighlight(Script.Target.Character)
+        local PredictedPos = Script.Functions.GetPrediction()
+        if PredictedPos then
+            local ScreenPos, OnScreen = Camera:WorldToViewportPoint(PredictedPos)
+            if OnScreen then
+                if UserInputService.TouchEnabled then
+                    TargetLine.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+                else
+                    TargetLine.From = UserInputService:GetMouseLocation()
+                end
+                TargetLine.To = Vector2.new(ScreenPos.X, ScreenPos.Y)
+            end
+        end
+    else
+        Script.Functions.RemoveHighlight()
+        TargetLine.From = Vector2.new(999999, 999999)
+        TargetLine.To = Vector2.new(999999, 999999)
+    end
+end)
+
+local function HookCharacter(char)
+    table.insert(Script.Connections, char.ChildAdded:Connect(function(child)
+        if child:IsA("Tool") then
+            table.insert(Script.Connections, child.Activated:Connect(function()
+                if Script.Target and Script.Target.Character and Script.MainEvent then
+                    local PredictedPos = Script.Functions.GetPrediction()
+                    if PredictedPos then
+                        Script.MainEvent:FireServer(Script.Argument, PredictedPos)
+                    end
+                end
+            end))
+        end
+    end))
+end
+
+if LocalPlayer.Character then HookCharacter(LocalPlayer.Character) end
+table.insert(Script.Connections, LocalPlayer.CharacterAdded:Connect(HookCharacter))
+
+-- ====================== TRIGGERBOT ======================
+local TriggerSub = CombatTab:SubTab({ Name = "Triggerbot", Icon = "mouse-pointer" })
+local TriggerSec = TriggerSub:Section({ Name = "Triggerbot", Icon = "mouse-pointer", Side = "Left" })
+
+local TriggerSettings = {
+    Enabled = false,
+    ActivationKey = "C",
+    HoldMode = false,
+    Delay = 0.05,
+    JitterDelay = 0.01,
+    TriggerRadius = 20,
+    ShowFOV = true,
+    WallCheck = true,
+    AimParts = {"HumanoidRootPart"},
+    AnyPart = false
+}
+
+local TriggerActive = false
+local LastClick = 0
+local TriggerCircle = Drawing.new("Circle")
+TriggerCircle.Thickness = 1.5
+TriggerCircle.NumSides = 64
+TriggerCircle.Filled = false
+TriggerCircle.ZIndex = 2
+TriggerCircle.Transparency = 0.8
+TriggerCircle.Color = Color3.fromRGB(255, 255, 0)
+TriggerCircle.Visible = false
+
+TriggerSec:Toggle({
+    Name = "Enable Triggerbot",
+    Default = false,
+    Callback = function(v)
+        TriggerSettings.Enabled = v
+        TriggerCircle.Visible = v and TriggerSettings.ShowFOV
+    end
+})
+
+TriggerSec:Dropdown({
+    Name = "Activation Key",
+    List = {"C", "Q", "Z", "X", "F"},
+    Default = "C",
+    Callback = function(v) TriggerSettings.ActivationKey = v end
+})
+
+TriggerSec:Toggle({
+    Name = "Hold Mode",
+    Default = false,
+    Callback = function(v) TriggerSettings.HoldMode = v end
+})
+
+TriggerSec:Slider({
+    Name = "Radius",
+    Min = 0, Max = 40, Default = 20,
+    Callback = function(v) TriggerSettings.TriggerRadius = v end
+})
+
+TriggerSec:Slider({
+    Name = "Click Delay",
+    Min = 0, Max = 1, Default = 0.05,
+    Callback = function(v) TriggerSettings.Delay = v end
+})
+
+TriggerSec:Toggle({
+    Name = "Wall Check",
+    Default = true,
+    Callback = function(v) TriggerSettings.WallCheck = v end
+})
+
+TriggerSec:Toggle({
+    Name = "Show FOV",
+    Default = true,
+    Callback = function(v)
+        TriggerSettings.ShowFOV = v
+        TriggerCircle.Visible = TriggerSettings.Enabled and v
+    end
+})
+
+UserInputService.InputBegan:Connect(function(i, g)
+    if g then return end
+    if not UserInputService.TouchEnabled and i.KeyCode == Enum.KeyCode[TriggerSettings.ActivationKey] then
+        TriggerActive = TriggerSettings.HoldMode and true or not TriggerActive
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(i)
+    if not UserInputService.TouchEnabled and TriggerSettings.HoldMode and i.KeyCode == Enum.KeyCode[TriggerSettings.ActivationKey] then
+        TriggerActive = false
+    end
+end)
+
+local function CanSee(part)
+    if not TriggerSettings.WallCheck then return true end
+    local origin = Camera.CFrame.Position
+    local dir = part.Position - origin
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Blacklist
+    params.FilterDescendantsInstances = {LocalPlayer.Character}
+    local r = Workspace:Raycast(origin, dir, params)
+    return r and r.Instance:IsDescendantOf(part.Parent)
+end
+
+local function GetTriggerTarget(center, radius)
+    local closest, dist = nil, math.huge
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr \~= LocalPlayer and plr.Character and plr.Character:FindFirstChild("Humanoid") and plr.Character.Humanoid.Health > 0 then
+            for _, p in ipairs(plr.Character:GetChildren()) do
+                if p:IsA("BasePart") and (TriggerSettings.AnyPart or table.find(TriggerSettings.AimParts, p.Name)) then
+                    local pos, vis = Camera:WorldToViewportPoint(p.Position)
+                    if vis then
+                        local mag = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+                        if mag <= radius and mag < dist and CanSee(p) then
+                            closest = p
+                            dist = mag
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return closest
+end
+
+RunService.RenderStepped:Connect(function()
+    if not TriggerSettings.Enabled then
+        TriggerCircle.Visible = false
+        return
+    end
+
+    local vp = Camera.ViewportSize
+    local scale = math.clamp(math.min(vp.X, vp.Y) / 600, 0.6, 1.3)
+    local radius = TriggerSettings.TriggerRadius * scale
+    local center = UserInputService.TouchEnabled and Vector2.new(vp.X/2, vp.Y/2) or UserInputService:GetMouseLocation()
+
+    TriggerCircle.Visible = TriggerSettings.ShowFOV
+    TriggerCircle.Position = center
+    TriggerCircle.Radius = radius
+
+    if not TriggerActive then return end
+
+    local target = GetTriggerTarget(center, radius)
+    if target and tick() - LastClick >= TriggerSettings.Delay + math.random() * TriggerSettings.JitterDelay then
+        VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 0)
+        VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
+        LastClick = tick()
+    end
+end)
+
+-- ====================== CAMLOCK ======================
+local CamSub = SettingsTab:SubTab({ Name = "Camlock", Icon = "camera" })
+local CamLeft = CamSub:Section({ Name = "Camlock", Icon = "camera", Side = "Left" })
+local CamRight = CamSub:Section({ Name = "Visuals", Icon = "eye", Side = "Right" })
+
+getgenv().CEnabled = false
+getgenv().CKey = Enum.KeyCode.X
+getgenv().CDistance = 100
+getgenv().CAimPart = "HumanoidRootPart"
+getgenv().CPrediction = 0.129
+getgenv().Highlight = false
+getgenv().Tracer = false
+getgenv().FOVCir = false
+getgenv().CircleRadius = 100
+getgenv().RGBVisuals = false
+
+local AimbotTarget = nil
+local highlightInstance = nil
+local tracer = nil
+local fovCircle = nil
+
+CamLeft:Toggle({
+    Name = "Enable Camlock",
+    Default = false,
+    Callback = function(v) getgenv().CEnabled = v end
+})
+
+CamLeft:Dropdown({
+    Name = "Aim Part",
+    List = {"Head", "UpperTorso", "LowerTorso", "HumanoidRootPart"},
+    Default = "HumanoidRootPart",
+    Callback = function(v) getgenv().CAimPart = v end
+})
+
+CamLeft:Slider({
+    Name = "Distance",
+    Min = 50, Max = 300, Default = 100,
+    Callback = function(v) getgenv().CDistance = v end
+})
+
+CamLeft:Input({
+    Name = "Prediction",
+    Placeholder = "0.129",
+    Callback = function(v) getgenv().CPrediction = tonumber(v) or 0.129 end
+})
+
+CamLeft:Keybind({
+    Name = "Camlock Key",
+    Callback = function()
+        -- handled below
+    end
+})
+
+CamRight:Toggle({
+    Name = "Highlight",
+    Default = false,
+    Callback = function(v) getgenv().Highlight = v end
+})
+
+CamRight:Toggle({
+    Name = "Tracer",
+    Default = false,
+    Callback = function(v) getgenv().Tracer = v end
+})
+
+CamRight:Toggle({
+    Name = "FOV Circle",
+    Default = false,
+    Callback = function(v) getgenv().FOVCir = v end
+})
+
+CamRight:Slider({
+    Name = "FOV Radius",
+    Min = 20, Max = 300, Default = 100,
+    Callback = function(v) getgenv().CircleRadius = v end
+})
+
+CamRight:Toggle({
+    Name = "RGB Visuals",
+    Default = false,
+    Callback = function(v) getgenv().RGBVisuals = v end
+})
+
+local function GetClosestToMouse()
+    local Target, Closest = nil, math.huge
+    local Mouse = UserInputService:GetMouseLocation()
+    for _, v in pairs(Players:GetPlayers()) do
+        if v.Character and v \~= LocalPlayer and v.Character:FindFirstChild(getgenv().CAimPart) then
+            local distance = (Camera.CFrame.Position - v.Character[getgenv().CAimPart].Position).Magnitude
+            if distance <= getgenv().CDistance then
+                local Position, OnScreen = Camera:WorldToScreenPoint(v.Character[getgenv().CAimPart].Position)
+                local MouseDistance = (Vector2.new(Position.X, Position.Y) - Mouse).Magnitude
+                if MouseDistance < Closest and OnScreen then
+                    Closest = MouseDistance
+                    Target = v
+                end
+            end
+        end
+    end
+    return Target
+end
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == getgenv().CKey and getgenv().CEnabled then
+        if AimbotTarget == nil then
+            AimbotTarget = GetClosestToMouse()
+            if AimbotTarget and getgenv().Highlight then
+                if highlightInstance then highlightInstance:Destroy() end
+                highlightInstance = Instance.new("Highlight")
+                highlightInstance.Adornee = AimbotTarget.Character
+                highlightInstance.OutlineColor = Color3.new(1, 1, 1)
+                highlightInstance.FillColor = Color3.fromHSV(tick() % 5 / 5, 1, 1)
+                highlightInstance.Parent = AimbotTarget.Character
+            end
+            if getgenv().Tracer then
+                if tracer then tracer:Remove() end
+                tracer = Drawing.new("Line")
+                tracer.Thickness = 2
+                tracer.Color = Color3.new(1, 0, 0)
+            end
+            if getgenv().FOVCir then
+                if not fovCircle then
+                    fovCircle = Drawing.new("Circle")
+                    fovCircle.Radius = getgenv().CircleRadius
+                    fovCircle.Thickness = 2
+                    fovCircle.Transparency = 1
+                    fovCircle.Color = Color3.new(1, 0, 0)
+                    fovCircle.Visible = true
+                end
+            end
+        else
+            AimbotTarget = nil
+            if highlightInstance then highlightInstance:Destroy() highlightInstance = nil end
+            if tracer then tracer:Remove() tracer = nil end
+            if fovCircle then fovCircle.Visible = false end
+        end
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    if AimbotTarget and AimbotTarget.Character and AimbotTarget.Character:FindFirstChild(getgenv().CAimPart) then
+        local root = AimbotTarget.Character[getgenv().CAimPart]
+        local targetPosition = root.Position + (root.AssemblyLinearVelocity * getgenv().CPrediction)
+        Camera.CFrame = CFrame.new(Camera.CFrame.Position, targetPosition)
+
+        if getgenv().Tracer and tracer then
+            local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+            tracer.From = screenCenter
+            local targetScreen = Camera:WorldToScreenPoint(root.Position)
+            tracer.To = Vector2.new(targetScreen.X, targetScreen.Y)
+            tracer.Visible = true
+        end
+
+        if getgenv().FOVCir and fovCircle then
+            fovCircle.Position = UserInputService:GetMouseLocation()
+            fovCircle.Radius = getgenv().CircleRadius
+            fovCircle.Visible = true
+        end
+
+        if getgenv().RGBVisuals then
+            local color = Color3.fromHSV(tick() % 5 / 5, 1, 1)
+            if highlightInstance then highlightInstance.FillColor = color end
+            if fovCircle then fovCircle.Color = color end
+            if tracer then tracer.Color = color end
+        end
+    else
+        if fovCircle then fovCircle.Visible = false end
+        if tracer then tracer.Visible = false end
+    end
+end)
+
+-- ====================== AUTO ======================
+local AutoSub = AutoTab:SubTab({ Name = "Auto", Icon = "bot" })
+local AutoSec = AutoSub:Section({ Name = "Auto Features", Icon = "bot", Side = "Left" })
+
+local isAutoReloadEnabled = false
+local isAutoStompEnabled = false
+local reloadLoop, stompLoop
+
+AutoSec:Toggle({
+    Name = "Auto Reload",
+    Default = false,
+    Callback = function(state)
+        isAutoReloadEnabled = state
+        if state then
+            reloadLoop = RunService.Heartbeat:Connect(function()
+                local character = LocalPlayer.Character
+                if character then
+                    local tool = character:FindFirstChildOfClass("Tool")
+                    if tool and tool:FindFirstChild("rl") and tool:FindFirstChild("AMMO") then
+                        if tool.AMMO.Value == 0 then
+                            tool.rl:FireServer()
+                        end
+                    end
+                end
+            end)
+        elseif reloadLoop then
+            reloadLoop:Disconnect()
+            reloadLoop = nil
+        end
+    end
+})
+
+AutoSec:Toggle({
+    Name = "Auto Stomp",
+    Default = false,
+    Callback = function(state)
+        isAutoStompEnabled = state
+        if state then
+            stompLoop = RunService.Heartbeat:Connect(function()
+                if ReplicatedStorage:FindFirstChild("MAINEVENT") then
+                    ReplicatedStorage.MAINEVENT:FireServer("STOMP")
+                end
+            end)
+        elseif stompLoop then
+            stompLoop:Disconnect()
+            stompLoop = nil
+        end
+    end
+})
+
+-- ====================== MOVEMENT ======================
+local MoveSub = MovementTab:SubTab({ Name = "CFrame", Icon = "move" })
+local MoveSec = MoveSub:Section({ Name = "CFrame Movement", Icon = "move", Side = "Left" })
+
+local CFrameSpeedEnabled = false
+local CFrameFlyEnabled = false
+local CFrameSpeedToggle = false
+local CFrameFlyToggle = false
+local CFrameSpeed = 2
+local CFrameFlySpeed = 2
+
+MoveSec:Slider({
+    Name = "CFrame Speed",
+    Min = 1, Max = 10, Default = 2,
+    Callback = function(v) CFrameSpeed = v end
+})
+
+MoveSec:Slider({
+    Name = "CFrame Fly Speed",
+    Min = 1, Max = 10, Default = 2,
+    Callback = function(v) CFrameFlySpeed = v end
+})
+
+MoveSec:Toggle({
+    Name = "CFrame Speed (Z)",
+    Default = false,
+    Callback = function(v)
+        CFrameSpeedToggle = v
+        CFrameSpeedEnabled = false
+    end
+})
+
+MoveSec:Toggle({
+    Name = "CFrame Fly (F)",
+    Default = false,
+    Callback = function(v)
+        CFrameFlyToggle = v
+        CFrameFlyEnabled = false
+    end
+})
+
+UserInputService.InputBegan:Connect(function(I, G)
+    if G then return end
+    if not UserInputService.TouchEnabled then
+        if I.KeyCode == Enum.KeyCode.Z and CFrameSpeedToggle then
+            CFrameSpeedEnabled = not CFrameSpeedEnabled
+        end
+        if I.KeyCode == Enum.KeyCode.F and CFrameFlyToggle then
+            CFrameFlyEnabled = not CFrameFlyEnabled
+        end
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    if not Character then return end
+    local HRP = Character:FindFirstChild("HumanoidRootPart")
+    local Hum = Character:FindFirstChildOfClass("Humanoid")
+    if not HRP or not Hum then return end
+
+    if CFrameSpeedToggle and CFrameSpeedEnabled then
+        local Dir = Hum.MoveDirection
+        if Dir.Magnitude > 0 then
+            HRP.CFrame = HRP.CFrame + (Dir * CFrameSpeed)
+        end
+    end
+
+    if CFrameFlyToggle and CFrameFlyEnabled then
+        local Move = Hum.MoveDirection
+        local Up = 0
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then Up = 1
+        elseif UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then Up = -1 end
+        local Vec = Vector3.new(Move.X, Up, Move.Z)
+        if Vec.Magnitude > 0 then
+            HRP.CFrame = HRP.CFrame + (Vec.Unit * CFrameFlySpeed)
+        end
+    end
+end)
+
+-- Config + Keybind list
+Window:CreateConfigSystem()
+Window:CreateKeybindList()
+Window:CreateSettingSystem()
+
+print("Termin Scripts loaded with PawUiLib")
